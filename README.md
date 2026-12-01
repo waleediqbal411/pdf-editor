@@ -34,3 +34,7 @@ npm run vendor
 - Password-protected PDFs are not supported.
 - Fillable form fields and bookmarks may not survive saving.
 - Reading installed fonts (used for letters missing from a document's embedded font) works in Chrome and Edge only.
+
+## Licence
+
+MIT, see [LICENSE](LICENSE). The bundled libraries in `vendor/` keep their own licences, included alongside them.
