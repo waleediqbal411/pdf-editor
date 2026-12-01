@@ -719,7 +719,7 @@ function startEdit(p, a, isNew = false) {
   s.addRange(r);
 }
 
-function commitEdit() {
+function commitEdit(event) {
   const ed = state.editing;
   if (!ed) return;
   state.editing = null;
@@ -729,18 +729,23 @@ function commitEdit() {
   const a = p && p.annots.find((x) => x.id === ed.id);
   if (!a) return;
   const text = ed.el.innerText.replace(/\r/g, '').replace(/\n$/, '');
-  if (ed.isNew && text === ed.orig) {
+  // Leaving an untouched PDF line for a toolbar control (font, size, colour) keeps it
+  // selected so it can be restyled without retyping it.
+  const toToolbar = !!(event && event.relatedTarget && event.relatedTarget.closest && event.relatedTarget.closest('#toolbar'));
+  if (ed.isNew && text === ed.orig && !(a.cover && toToolbar)) {
     // Nothing typed (or existing text left unchanged): drop the annotation again.
     p.annots = p.annots.filter((x) => x.id !== a.id);
     undoStack.pop();
     drawAnnots(p);
     updateButtons();
+    syncProps();
     return;
   }
   if (!ed.isNew && text === '' && !a.cover) {
     pushHistory();
     p.annots = p.annots.filter((x) => x.id !== a.id);
     drawAnnots(p);
+    syncProps();
     return;
   }
   if (text !== ed.orig) {
@@ -809,7 +814,8 @@ function onPointerDown(e) {
         id: uid(), type: 'text', x: ln.x, y: 0, text: ln.str,
         size: f2(ln.fh), color: fg, font: ln.font, cover: { ...box, color: bg }, lineKey: i,
       };
-      if (ln.face) a.face = ln.face;
+      // face0 remembers the detected font, so it can be picked again after trying another one.
+      if (ln.face) a.face = a.face0 = { ...ln.face, generic: ln.font };
       a.base = measureBaseline(a);
       a.y = ln.y - a.base * ln.fh;
       p.annots.push(a);
@@ -998,16 +1004,52 @@ function setTool(tool) {
   }
 }
 
+const ORIGINAL_FONT = '__original';
+const faceLabel = (f) => [f.family || f.ps || 'Original font', f.bold ? 'Bold' : '', f.italic ? 'Italic' : ''].filter(Boolean).join(' ');
+
+/** The text being typed in, if any, otherwise the selected item. */
+function activeItem() {
+  if (state.editing) {
+    const p = pageById(state.editing.pageId);
+    const a = p && p.annots.find((x) => x.id === state.editing.id);
+    if (a) return { p, a };
+  }
+  return getSelected();
+}
+
 function syncProps() {
-  const a = getSelected()?.a;
+  const a = activeItem()?.a;
   $('#prop-color').value = (a && a.color) || colors[colorGroup(state.tool)];
   $('#prop-size').value = a?.size ?? style.size;
   $('#prop-width').value = a?.width ?? style.width;
-  $('#prop-font').value = a?.font ?? style.font;
+  // Text taken from the PDF offers its own detected font, and shows it as the current choice.
+  const fontSel = $('#prop-font');
+  let orig = fontSel.querySelector(`option[value="${ORIGINAL_FONT}"]`);
+  if (a?.face0) {
+    if (!orig) { orig = new Option('', ORIGINAL_FONT); fontSel.prepend(orig); }
+    orig.textContent = faceLabel(a.face0) + ' (from PDF)';
+  } else if (orig) {
+    orig.remove();
+  }
+  fontSel.value = a?.face ? ORIGINAL_FONT : a?.font ?? style.font;
 }
 
 function applyProp(key, value) {
   const sel = getSelected();
+  if (key === 'font' && value === ORIGINAL_FONT) {
+    // Back to the font detected in the PDF, keeping the baseline where it is.
+    const a = sel?.a;
+    if (!a || !a.face0 || a.face) return;
+    if (!propDirty) { pushHistory(); propDirty = true; }
+    const baselineY = a.y + (a.base ?? BASELINE[a.font]) * a.size;
+    a.face = a.face0;
+    a.font = a.face0.generic;
+    a.base = measureBaseline(a);
+    a.y = baselineY - a.base * a.size;
+    refreshAnnot(sel.p, a);
+    drawSelection();
+    return;
+  }
   if (key === 'color') colors[colorGroup(sel ? sel.a.type : state.tool)] = value;
   else style[key] = value;
   if (!sel || !(key in sel.a)) return;
