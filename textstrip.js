@@ -694,7 +694,13 @@ function hexToCodePoint(h) {
 export function fontEncoder(dict, info) {
   const subtype = dict.lookup(N('Subtype'));
   const map = new Map();
-  const add = (code, cp) => { if (cp != null && cp >= 32 && !map.has(cp)) map.set(cp, code); };
+  const add = (code, cp) => {
+    if (cp == null || cp < 32 || map.has(cp)) return;
+    // Many PDFs (LaTeX ones especially) position words without a real space glyph: the
+    // font then maps "space" to something with no width, which would glue words together.
+    if ((cp === 32 || cp === 160) && !(info.w(code) > 0.05)) return;
+    map.set(cp, code);
+  };
 
   if (subtype === N('Type0') && dict.lookup(N('Encoding')) !== N('Identity-H')) return null;
   const tu = dict.lookup(N('ToUnicode'));

@@ -643,6 +643,11 @@ async function getLines(p) {
       ln.enc = found[i] ? fontEncoder(found[i].dict, found[i].info) : null;
       const space = ln.enc?.get(32);
       if (space !== undefined) ln.face.space = found[i].info.w(space);
+      else if (ln.enc && ln.enc.size > 3) {
+        // A fixed-width font without a space glyph: a space is as wide as any other character.
+        const ws = [...ln.enc.values()].map((code) => found[i].info.w(code));
+        if (ws[0] > 0.05 && ws.every((w) => Math.abs(w - ws[0]) < 0.002)) ln.face.space = ws[0];
+      }
     });
   } catch (err) {
     console.error(err);
@@ -1481,13 +1486,20 @@ async function buildPdf() {
             for (const ch of line) {
               const code = orig ? orig.enc.get(ch.codePointAt(0)) : undefined;
               const own = code !== undefined;
+              // The original font has no space glyph but its space width is known: just move along.
+              if (!own && ch === ' ' && orig && a.face?.space != null) {
+                runs.push({ gap: a.face.space * a.size });
+                continue;
+              }
               let r = runs[runs.length - 1];
-              if (!r || r.own !== own) runs.push(r = { own, codes: [], str: '' });
+              if (!r || r.gap !== undefined || r.own !== own) runs.push(r = { own, codes: [], str: '' });
               if (own) r.codes.push(code);
-              else { r.str += ch; if (a.face && !system) substituted = true; }
+              else { r.str += ch; if (a.face && !system && ch.trim()) substituted = true; }
             }
             for (const r of runs) {
-              if (r.own) {
+              if (r.gap !== undefined) {
+                x += r.gap;
+              } else if (r.own) {
                 const digits = orig.info.bytesPer * 2;
                 const hex = r.codes.map((c) => c.toString(16).padStart(digits, '0')).join('');
                 pg.pushOperators(
