@@ -24,7 +24,9 @@ const FONT_STD = {
   Times: [StandardFonts.TimesRoman, StandardFonts.TimesRomanBold, StandardFonts.TimesRomanItalic, StandardFonts.TimesRomanBoldItalic],
   Courier: [StandardFonts.Courier, StandardFonts.CourierBold, StandardFonts.CourierOblique, StandardFonts.CourierBoldOblique],
 };
-const stdFontName = (a) => FONT_STD[a.font][(a.face?.bold ? 1 : 0) + (a.face?.italic ? 2 : 0)];
+// Underline geometry as fractions of the font size: gap below the baseline, and line thickness.
+const UNDERLINE_OFFSET = 0.1, UNDERLINE_THICKNESS = 0.065;
+const stdFontName = (a) => FONT_STD[a.font][(a.bold ? 1 : 0) + (a.italic ? 2 : 0)];
 /** CSS font stack: the PDF's own font first, then the same family if installed, then a generic one. */
 const cssFontStack = (a) => (a.face
   ? `${a.face.css ? `"${a.face.css}", ` : ''}${a.face.family ? `"${a.face.family}", ` : ''}${FONT_CSS[a.font]}`
@@ -38,12 +40,12 @@ const spaceFixCache = new Map();
  */
 function spaceFix(a) {
   if (!a.face || a.face.space == null) return 0;
-  const key = cssFontStack(a) + '|' + a.face.bold + a.face.italic + a.face.space;
+  const key = cssFontStack(a) + '|' + a.bold + a.italic + a.face.space;
   if (!spaceFixCache.has(key)) {
     let fix = 0;
     try {
       measureCtx ??= document.createElement('canvas').getContext('2d');
-      measureCtx.font = `${a.face.italic ? 'italic ' : ''}${a.face.bold ? '700 ' : ''}100px ${cssFontStack(a)}`;
+      measureCtx.font = `${a.italic ? 'italic ' : ''}${a.bold ? '700 ' : ''}100px ${cssFontStack(a)}`;
       fix = a.face.space - measureCtx.measureText(' ').width / 100;
     } catch { /* leave spaces as they are */ }
     spaceFixCache.set(key, fix);
@@ -56,7 +58,7 @@ let measureCtx;
 function measureBaseline(a) {
   try {
     measureCtx ??= document.createElement('canvas').getContext('2d');
-    measureCtx.font = `${a.face?.italic ? 'italic ' : ''}${a.face?.bold ? '700 ' : ''}100px ${cssFontStack(a)}`;
+    measureCtx.font = `${a.italic ? 'italic ' : ''}${a.bold ? '700 ' : ''}100px ${cssFontStack(a)}`;
     const m = measureCtx.measureText('Hg');
     const asc = m.fontBoundingBoxAscent, desc = m.fontBoundingBoxDescent;
     if (Number.isFinite(asc) && Number.isFinite(desc) && asc > 0) return ((LINE_HEIGHT * 100 - (asc + desc)) / 2 + asc) / 100;
@@ -224,10 +226,26 @@ async function appendFile(file) {
 
 // ---------------------------------------------------------------- page rendering
 
+const NARROW = window.matchMedia('(max-width: 768px)'); // matches the stylesheet's phone/tablet layout
+// On phones and small tablets, refit the page when the screen is rotated or resized.
+// Only width changes count: the on-screen keyboard changes the height while typing.
+let lastWidth = window.innerWidth;
+let resizeTimer;
+window.addEventListener('resize', () => {
+  if (window.innerWidth === lastWidth) return;
+  lastWidth = window.innerWidth;
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => {
+    if (NARROW.matches && state.pages.length && !state.editing) setScale(fitScale());
+  }, 200);
+});
+
 function fitScale() {
   const maxW = Math.max(...state.pages.map((p) => (p.rot % 180 ? p.h : p.w)), 1);
-  const sidebar = thumbs.childElementCount ? 0 : 150; // sidebar appears once pages exist
-  return clamp((viewer.clientWidth - sidebar - 64) / maxW, 0.25, 4);
+  // The page list appears once pages exist, except on narrow screens where it is hidden.
+  const sidebar = thumbs.childElementCount || NARROW.matches ? 0 : 150;
+  const margin = NARROW.matches ? 20 : 64;
+  return clamp((viewer.clientWidth - sidebar - margin) / maxW, 0.25, 4);
 }
 
 const pageObserver = new IntersectionObserver((entries) => {
@@ -455,9 +473,11 @@ function fillAnnot(root, p, a) {
     Object.assign(t.style, {
       left: a.x * S + 'px', top: a.y * S + 'px',
       fontSize: a.size * S + 'px', color: a.color, fontFamily: cssFontStack(a),
-      fontWeight: a.face?.bold ? '700' : '400', fontStyle: a.face?.italic ? 'italic' : 'normal',
+      fontWeight: a.bold ? '700' : '400', fontStyle: a.italic ? 'italic' : 'normal',
       // The PDF's own font is already the right weight; never fake bold or italic on top of it.
-      fontSynthesis: a.face ? 'none' : '',
+      fontSynthesis: a.face && !a.face.derived ? 'none' : '',
+      textDecoration: a.underline ? 'underline' : 'none',
+      textDecorationThickness: UNDERLINE_THICKNESS + 'em', textUnderlineOffset: UNDERLINE_OFFSET + 'em',
       wordSpacing: spaceFix(a) * a.size * S + 'px',
     });
     if (!t.classList.contains('editing')) t.textContent = a.text;
@@ -732,7 +752,7 @@ function commitEdit(event) {
   // Leaving an untouched PDF line for a toolbar control (font, size, colour) keeps it
   // selected so it can be restyled without retyping it.
   const toToolbar = !!(event && event.relatedTarget && event.relatedTarget.closest && event.relatedTarget.closest('#toolbar'));
-  if (ed.isNew && text === ed.orig && !(a.cover && toToolbar)) {
+  if (ed.isNew && text === ed.orig && !(a.cover && (toToolbar || ed.styled))) {
     // Nothing typed (or existing text left unchanged): drop the annotation again.
     p.annots = p.annots.filter((x) => x.id !== a.id);
     undoStack.pop();
@@ -815,7 +835,11 @@ function onPointerDown(e) {
         size: f2(ln.fh), color: fg, font: ln.font, cover: { ...box, color: bg }, lineKey: i,
       };
       // face0 remembers the detected font, so it can be picked again after trying another one.
-      if (ln.face) a.face = a.face0 = { ...ln.face, generic: ln.font };
+      if (ln.face) {
+        a.face = a.face0 = { ...ln.face, generic: ln.font };
+        a.bold = ln.face.bold;
+        a.italic = ln.face.italic;
+      }
       a.base = measureBaseline(a);
       a.y = ln.y - a.base * ln.fh;
       p.annots.push(a);
@@ -829,6 +853,7 @@ function onPointerDown(e) {
       const a = {
         id: uid(), type: 'text', x: pt.x, y: pt.y - style.size * 0.6, text: '',
         size: style.size, color: colors.text, font: style.font,
+        bold: !!style.bold, italic: !!style.italic, underline: !!style.underline,
       };
       p.annots.push(a);
       refreshAnnot(p, a);
@@ -1027,33 +1052,72 @@ function syncProps() {
   let orig = fontSel.querySelector(`option[value="${ORIGINAL_FONT}"]`);
   if (a?.face0) {
     if (!orig) { orig = new Option('', ORIGINAL_FONT); fontSel.prepend(orig); }
-    orig.textContent = faceLabel(a.face0) + ' (from PDF)';
+    orig.textContent = faceLabel(a.face || a.face0) + ' (from PDF)';
   } else if (orig) {
     orig.remove();
   }
   fontSel.value = a?.face ? ORIGINAL_FONT : a?.font ?? style.font;
+  const isText = a && a.type === 'text';
+  for (const key of TEXT_STYLES) {
+    const on = isText ? !!a[key] : !a && !!style[key];
+    const btn = $('#prop-' + key);
+    btn.classList.toggle('active', on);
+    btn.setAttribute('aria-pressed', String(on));
+  }
+}
+
+const TEXT_STYLES = ['bold', 'italic', 'underline'];
+
+/**
+ * After bold or italic changes on text that follows a font detected in the PDF: the
+ * embedded font only exists in its own weight and slant, so any other combination uses
+ * the same family in the new style instead. The baseline stays where it is.
+ */
+function restyleFace(a) {
+  if (!a.face) return;
+  const f0 = a.face0 || a.face;
+  const baselineY = a.y + (a.base ?? BASELINE[a.font]) * a.size;
+  a.face = a.bold === f0.bold && a.italic === f0.italic && !f0.derived
+    ? f0
+    : { css: '', family: f0.family, ps: '', bold: a.bold, italic: a.italic, generic: f0.generic, derived: true };
+  a.base = measureBaseline(a);
+  a.y = baselineY - a.base * a.size;
 }
 
 function applyProp(key, value) {
-  const sel = getSelected();
+  const sel = activeItem();
+  // One undo step per change; while typing, style changes join that edit.
+  const record = () => {
+    const ed = state.editing;
+    if (ed) {
+      if (!ed.styled) { if (!ed.isNew) pushHistory(); ed.styled = true; }
+    } else if (!propDirty) {
+      pushHistory();
+      propDirty = true;
+    }
+  };
   if (key === 'font' && value === ORIGINAL_FONT) {
     // Back to the font detected in the PDF, keeping the baseline where it is.
     const a = sel?.a;
-    if (!a || !a.face0 || a.face) return;
-    if (!propDirty) { pushHistory(); propDirty = true; }
+    if (!a || !a.face0 || a.face === a.face0) return;
+    record();
     const baselineY = a.y + (a.base ?? BASELINE[a.font]) * a.size;
     a.face = a.face0;
     a.font = a.face0.generic;
+    a.bold = a.face0.bold;
+    a.italic = a.face0.italic;
     a.base = measureBaseline(a);
     a.y = baselineY - a.base * a.size;
     refreshAnnot(sel.p, a);
     drawSelection();
+    syncProps();
     return;
   }
   if (key === 'color') colors[colorGroup(sel ? sel.a.type : state.tool)] = value;
   else style[key] = value;
-  if (!sel || !(key in sel.a)) return;
-  if (!propDirty) { pushHistory(); propDirty = true; }
+  const isStyle = TEXT_STYLES.includes(key);
+  if (!sel || !(isStyle ? sel.a.type === 'text' : key in sel.a)) return;
+  record();
   sel.a[key] = value;
   if (key === 'font' && sel.a.face) {
     // Choosing a font by hand overrides matching the original one; keep the baseline where it is.
@@ -1062,8 +1126,23 @@ function applyProp(key, value) {
     sel.a.base = undefined;
     sel.a.y = baselineY - BASELINE[value] * sel.a.size;
   }
+  if (key === 'bold' || key === 'italic') restyleFace(sel.a);
   refreshAnnot(sel.p, sel.a);
   drawSelection();
+}
+
+/** Flip bold, italic or underline on the active text (or for the next text added). */
+function toggleStyle(key) {
+  const a = activeItem()?.a;
+  const current = a && a.type === 'text' ? !!a[key] : !!style[key];
+  applyProp(key, !current);
+  propDirty = false;
+  syncProps();
+}
+for (const key of TEXT_STYLES) {
+  const btn = $('#prop-' + key);
+  btn.addEventListener('mousedown', (e) => e.preventDefault()); // keep the caret in the text being typed
+  btn.addEventListener('click', () => toggleStyle(key));
 }
 
 function bindProp(sel, key, parse) {
@@ -1186,6 +1265,11 @@ document.addEventListener('keydown', (e) => {
   }
   if (mod && k === 's') { e.preventDefault(); if (state.pages.length) savePdf(); return; }
   if (mod && k === 'o') { e.preventDefault(); pickPdf(); return; }
+  const styleKey = mod && !e.shiftKey && !e.altKey ? { b: 'bold', i: 'italic', u: 'underline' }[k] : null;
+  if (styleKey && (!typing || state.editing)) {
+    const item = activeItem();
+    if (item && item.a.type === 'text') { e.preventDefault(); toggleStyle(styleKey); return; }
+  }
   if (typing) return;
   if (mod && k === 'z') { e.preventDefault(); e.shiftKey ? restore(redoStack, undoStack) : restore(undoStack, redoStack); return; }
   if (mod && k === 'y') { e.preventDefault(); restore(redoStack, undoStack); return; }
@@ -1233,6 +1317,7 @@ let localFonts = null;
 function needsSystemFont() {
   return state.pages.some((p) => p.annots.some((a) => {
     if (a.type !== 'text' || !a.face || a.lineKey == null || !a.text) return false;
+    if (a.face.derived) return true; // restyled: the embedded font does not have this weight or slant
     const enc = state.sources[p.src]?.lines[p.index]?.[a.lineKey]?.enc;
     if (!enc) return true;
     for (const ch of a.text) if (ch !== '\n' && !enc.has(ch.codePointAt(0))) return true;
@@ -1355,7 +1440,7 @@ async function buildPdf() {
       counts.forEach((n, k) => {
         if (n > 0) stripped.add(owners[k].id);
         const f = lineFonts[k];
-        if (!f || !f.ref || !owners[k].face) return;
+        if (!f || !f.ref || !owners[k].face || owners[k].face.derived) return;
         try {
           const enc = fontEncoder(f.dict, f.info);
           if (!enc) return;
@@ -1418,6 +1503,10 @@ async function buildPdf() {
                 x += font.widthOfTextAtSize(s, a.size);
               }
             }
+            if (a.underline && x > a.x) {
+              const uy = y - (UNDERLINE_OFFSET + UNDERLINE_THICKNESS / 2) * a.size;
+              pg.drawLine({ start: { x: a.x, y: uy }, end: { x, y: uy }, thickness: UNDERLINE_THICKNESS * a.size, color });
+            }
           });
         } else if (a.type === 'image') {
           pg.drawImage(await getImage(a.src), { x: a.x1, y: p.h - a.y2, width: a.x2 - a.x1, height: a.y2 - a.y1 });
@@ -1470,7 +1559,7 @@ async function savePdf() {
       const why = !window.queryLocalFonts ? 'this browser cannot read installed fonts (Chrome and Edge can)'
         : !localFonts ? 'access to installed fonts was not granted'
           : 'no matching font is installed';
-      notes.push(`Some characters you typed are not in the original font, and ${why}, so those use a similar built-in font.`);
+      notes.push(`Some text could not use the PDF's own font (it lacks those letters, or that weight or slant), and ${why}, so it uses a similar built-in font.`);
     }
     if (replaced) notes.push('Some characters are not available in the built-in fonts and were replaced with "?".');
     toast(notes.length ? 'Saved. ' + notes.join(' ') : 'Saved ' + link.download, notes.length ? 10000 : 3500);
