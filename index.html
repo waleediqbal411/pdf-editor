@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PDF Editor</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header id="toolbar">
+    <div class="group">
+      <button id="btn-open" class="primary" title="Open a PDF (Ctrl+O)">Open</button>
+      <button id="btn-append" title="Append the pages of another PDF" disabled>Merge PDF</button>
+    </div>
+
+    <div class="group" id="tools">
+      <button data-tool="select" class="active" title="Select, move and resize (V)">Select</button>
+      <button data-tool="text" title="Click anywhere to add text (T)">Add text</button>
+      <button data-tool="edittext" title="Click existing text in the PDF to change it (E)">Edit text</button>
+      <button data-tool="draw" title="Freehand pen, also for signatures (D)">Draw</button>
+      <button data-tool="highlight" title="Drag to highlight an area (H)">Highlight</button>
+      <button data-tool="whiteout" title="Drag to cover content (W)">Whiteout</button>
+      <button data-tool="rect" title="Rectangle (R)">Rect</button>
+      <button data-tool="ellipse" title="Ellipse (O)">Ellipse</button>
+      <button data-tool="line" title="Line (L)">Line</button>
+      <button data-tool="arrow" title="Arrow (A)">Arrow</button>
+      <button id="btn-image" title="Insert a picture or scanned signature">Image</button>
+    </div>
+
+    <div class="group props">
+      <label title="Colour">Colour <input type="color" id="prop-color" value="#111111"></label>
+      <label title="Font">Font
+        <select id="prop-font">
+          <option value="Helvetica">Sans</option>
+          <option value="Times">Serif</option>
+          <option value="Courier">Mono</option>
+        </select>
+      </label>
+      <label title="Text size in points">Size <input type="number" id="prop-size" min="4" max="300" step="1" value="16"></label>
+      <label title="Line thickness in points">Stroke <input type="number" id="prop-width" min="0.5" max="60" step="0.5" value="2"></label>
+    </div>
+
+    <div class="group">
+      <button id="btn-undo" title="Undo (Ctrl+Z)" disabled>Undo</button>
+      <button id="btn-redo" title="Redo (Ctrl+Y)" disabled>Redo</button>
+      <button id="btn-delete" title="Delete selected item (Del)" disabled>Delete</button>
+    </div>
+
+    <div class="group">
+      <button id="btn-zoom-out" title="Zoom out">&minus;</button>
+      <span id="zoom-label">100%</span>
+      <button id="btn-zoom-in" title="Zoom in">+</button>
+      <button id="btn-fit" title="Fit page width">Fit</button>
+    </div>
+
+    <div class="group right">
+      <button id="btn-save" class="primary" title="Download the edited PDF (Ctrl+S)" disabled>Download PDF</button>
+    </div>
+  </header>
+
+  <main>
+    <aside id="thumbs"></aside>
+    <section id="viewer" data-tool="select">
+      <div id="empty">
+        <h1>PDF Editor</h1>
+        <p>Drop a PDF here, or</p>
+        <button id="btn-open-2" class="primary big">Choose a PDF</button>
+        <p class="hint">Your file is edited in this browser tab and is never uploaded.</p>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" hidden></div>
+  <input type="file" id="file-pdf" accept="application/pdf,.pdf" hidden>
+  <input type="file" id="file-append" accept="application/pdf,.pdf" hidden>
+  <input type="file" id="file-image" accept="image/*" hidden>
+
+  <script src="vendor/pdf-lib/pdf-lib.min.js"></script>
+  <script src="vendor/fontkit/fontkit.umd.min.js"></script>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
